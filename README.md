@@ -106,6 +106,37 @@ Duplicate targets are removed. Each module decides which targets it can handle; 
 | `--trufflehog-path` | | Path to the TruffleHog binary |
 | `--out-results`, `--out-critical`, `--out-json`, `--out-module-dir`, `--out-report-dir` | see below | Output locations |
 
+## Local demo
+
+`demo/fake_es.py` is a fake Elasticsearch node for trying the scanner without touching a real system. It uses only the standard library, listens on `127.0.0.1` only, and serves two indices of made-up data:
+
+- `customers`: names, `example.com` and `example.org` addresses, `555` phone numbers and a placeholder password hash;
+- `app-logs`: two log lines.
+
+With the virtual environment from [Installation](#installation) active:
+
+```bash
+# terminal 1, from the repository root
+python3 demo/fake_es.py                # http://127.0.0.1:9200; use --port to change it
+
+# terminal 2, from the repository root
+REPO="$PWD"
+mkdir -p /tmp/exposure-demo && cd /tmp/exposure-demo
+printf '127.0.0.1:9200\n' > targets.txt
+python3 "$REPO/scanner.py" -i targets.txt --force-scan
+python3 "$REPO/es_deep_inspector.py" http 127.0.0.1 9200
+```
+
+What to expect:
+
+- `scanner.py` reports one `high` finding for `http://127.0.0.1:9200`. Its rules are `passwords`, `pii`, `medical`, `support_chats` and `production`, and its report package is in `critical_reports/high/elasticsearch_127.0.0.1_9200/`.
+- `medical` and `support_chats` are false positives. The rules match keywords as substrings, and the log index contains the word `health` and a `message` field. The `Matched:` line in `module_summaries/elasticsearch_summary.txt` shows the keyword behind each rule. That line is what you check before reporting a finding.
+- The scanner's output files contain no document values.
+- `es_deep_inspector.py` marks `customers` as critical, gives `app-logs` a score of 0, and keeps only masked samples such as `a***@example.com`.
+- Terminal 1 logs every request. The first five come from the `elasticsearch` module and match the [Modules](#modules) table. The rest come from `es_deep_inspector.py`: it reads each index mapping and sends a read-only `POST /<index>/_search`.
+
+Stop the node with Ctrl+C.
+
 ## Output
 
 | Path | Content |
@@ -179,9 +210,10 @@ What the tests cover:
 - the Elasticsearch module: the request sequence, the `_search` size cap of 100, ignoring services without the Elasticsearch tagline, and keeping document values out of results;
 - the Laravel debug module: detection requires both a Laravel marker and a debug or secret signal, only secret names are stored, placeholder values are ignored, and `security.txt` is requested only after a detection;
 - report packages for all four modules;
-- masking of e-mail addresses and phone numbers in the `es_deep_inspector.py` output files.
+- masking of e-mail addresses and phone numbers in the `es_deep_inspector.py` output files;
+- the [local demo](#local-demo): the `elasticsearch` module and `es_deep_inspector.py` against `demo/fake_es.py`, over real HTTP on `127.0.0.1`.
 
-HTTP requests, the TruffleHog subprocess and the screenshot browser are mocked, so the suite runs offline. GitHub Actions runs it on Python 3.10 and 3.14.
+The other tests mock HTTP requests, the TruffleHog subprocess and the screenshot browser, so the suite needs no network access beyond the loopback interface. GitHub Actions runs it on Python 3.10 and 3.14.
 
 ## Project layout
 
@@ -196,6 +228,7 @@ modules/
   trufflehog_s3.py
   reporter.py              report packages and evidence images
 tests/                     unit tests
+demo/fake_es.py            fake Elasticsearch node with synthetic data, for the local demo
 es_advanced_scanner.py     original Elasticsearch scanner, used by the elasticsearch module
 es_results_analyzer.py     filtering and export for scan_results.json
 es_deep_inspector.py       legacy: detailed inspection of one Elasticsearch host
@@ -219,6 +252,7 @@ The legacy tools still work on their own, for example `python3 es_advanced_scann
 
 ## Limitations
 
+- The Elasticsearch rules match keywords as substrings of the sampled JSON, so common words cause false positives (the [local demo](#local-demo) shows two). Check the matched keywords before reporting a finding.
 - The only rate limiting is the number of worker threads (`-w`).
 
 ## License
