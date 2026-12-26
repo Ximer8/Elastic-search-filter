@@ -23,6 +23,21 @@ RANSOMWARE_NOTE_KEYWORDS = [
     "help_decrypt", "decrypt_instructions", "encrypted by"
 ]
 
+MAX_PII_SAMPLES = 5
+
+
+def mask_email(value: str) -> str:
+    """john.doe@example.com -> j***@example.com"""
+    local, _, domain = value.partition("@")
+    return f"{local[:1]}***@{domain}"
+
+
+def mask_phone(value: str) -> str:
+    """+1 555 010 1234 -> +*********34"""
+    digits = re.sub(r"\D", "", value)
+    prefix = "+" if value.startswith("+") else ""
+    return prefix + "*" * max(len(digits) - 2, 0) + digits[-2:]
+
 
 class ElasticsearchDeepInspector:
     """Глубокий анализатор Elasticsearch"""
@@ -118,8 +133,19 @@ class ElasticsearchDeepInspector:
         
         # Подсчитываем risk score
         result["risk_score"] = self._calculate_risk_score(result)
-        
+
+        self._mask_samples(result)
         return result
+
+    @staticmethod
+    def _mask_samples(result: Dict):
+        """Replace the raw e-mail and phone samples with counts and a few masked examples."""
+        emails = result.pop("sample_emails")
+        phones = result.pop("sample_phones")
+        result["email_count"] = len(emails)
+        result["phone_count"] = len(phones)
+        result["sample_emails"] = sorted({mask_email(e) for e in emails})[:MAX_PII_SAMPLES]
+        result["sample_phones"] = sorted({mask_phone(p) for p in phones})[:MAX_PII_SAMPLES]
     
     def _extract_fields_from_mapping(self, mapping: Dict) -> Set[str]:
         """Извлекает все поля из маппинга"""
@@ -289,9 +315,9 @@ def format_deep_analysis_report(analysis: Dict) -> str:
             
             flags = []
             if idx["has_email"]:
-                flags.append(f"📧 Emails ({len(idx['sample_emails'])} found)")
+                flags.append(f"📧 Emails ({idx['email_count']} found)")
             if idx["has_phone"]:
-                flags.append(f"📱 Phones ({len(idx['sample_phones'])} found)")
+                flags.append(f"📱 Phones ({idx['phone_count']} found)")
             if idx["has_password"]:
                 flags.append("🔑 Passwords/Secrets")
             if idx["has_token"]:
@@ -339,7 +365,5 @@ if __name__ == "__main__":
         # Конвертируем sets в lists для JSON
         for idx in analysis["analyzed_indices"]:
             idx["fields"] = list(idx["fields"])
-            idx["sample_emails"] = list(idx["sample_emails"])
-            idx["sample_phones"] = list(idx["sample_phones"])
             idx["ransomware_matches"] = list(idx["ransomware_matches"])
         json.dump(analysis, f, indent=2, ensure_ascii=False)
