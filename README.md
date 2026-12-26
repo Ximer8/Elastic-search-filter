@@ -25,7 +25,7 @@ What ends up in the output files:
 
 The output still describes weaknesses in someone else's systems, so share it only with the owner. The `.gitignore` covers the default output names. A safer habit is to run scans from a working directory outside the repository (see [Usage](#usage)).
 
-The legacy `es_deep_inspector.py` is different: it saves sample e-mail addresses and phone numbers from documents to `deep_analysis_<host>_<port>.json`; the `.txt` next to it shows only counts. Delete those files when you are done.
+The legacy `es_deep_inspector.py` counts the e-mail addresses and phone numbers it finds in sampled documents. Its `deep_analysis_<host>_<port>.json` keeps the counts and up to five masked examples per index (for example `j***@example.com` and `+*********34`); the `.txt` next to it shows only the counts. Treat both files like the other outputs.
 
 ## Modules
 
@@ -176,7 +176,8 @@ What the tests cover:
 - IP filtering and the module list;
 - the result cache;
 - the S3 module and the TruffleHog adapter;
-- report packages for all four modules.
+- report packages for all four modules;
+- masking of e-mail addresses and phone numbers in the `es_deep_inspector.py` output files.
 
 HTTP requests, the TruffleHog subprocess and the screenshot browser are mocked, so the suite runs offline. GitHub Actions runs it on Python 3.10 and 3.14.
 
@@ -218,7 +219,6 @@ The legacy tools still work on their own, for example `python3 es_advanced_scann
 
 - The request logic of the `elasticsearch` and `laravel_debug` modules has no unit tests yet.
 - The only rate limiting is the number of worker threads (`-w`).
-- `es_deep_inspector.py` stores sample personal data (see [Authorized use only](#authorized-use-only)).
 
 ## License
 
