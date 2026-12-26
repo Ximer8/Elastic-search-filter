@@ -1,418 +1,225 @@
 # Modular Security Scanner
 
-Інструмент для авторизованої перевірки власних або дозволених цілей. Він
-допомагає швидко відсіяти false positive, знайти відкриті сервіси, оцінити
-impact і підготувати короткий security report для команди безпеки.
+A Python command-line scanner for authorized exposure assessments. It reads a list of hosts, URLs or S3 bucket names, runs selected checks against each target, scores the findings and writes evidence-backed report packages for the system owner.
 
-Проєкт починався як Elasticsearch scanner, але зараз основний інтерфейс
-модульний: можна запускати один конкретний модуль або всі модулі через
-`--modules all`.
+The project started as an Elasticsearch-only scanner, which is where the repository name comes from. It now has a module interface, and Elasticsearch is one of four modules.
 
-## Що вміє
+## Authorized use only
 
-- Запуск окремих перевірок через `scanner.py --modules <module>`
-- Запуск усіх перевірок через `scanner.py --modules all`
-- Модулі:
-  - `elasticsearch` - відкриті Elasticsearch/Kibana-подібні сервіси
-  - `laravel_debug` - відкриті Laravel debug/exception сторінки
-  - `s3_bucket_impact` - impact-перевірка AWS S3 bucket exposure
-  - `trufflehog_s3` - TruffleHog secret detection для явно переданих AWS S3 buckets
-- JSON, TXT, CSV і Markdown звіти
-- Per-module summaries у папці `module_summaries`
-- Фільтрація результатів по severity, detection і module
-- Legacy Elasticsearch-скрипти залишені для сумісності
+Run this tool only against systems you own or have written permission to test.
 
-## Безпечне використання
+What it does on the network:
 
-Використовуй сканер тільки для ресурсів, якими ти володієш, або для яких маєш
-письмовий дозвіл на перевірку. S3-модуль не завантажує вміст файлів: він
-перевіряє metadata, public listing, `HEAD` для знайдених об'єктів і ризикові
-імена ключів.
+- `elasticsearch`, `laravel_debug` and `s3_bucket_impact` send unauthenticated `GET` and `HEAD` requests only. They do not write, change or delete data and do not exploit anything.
+- TLS certificate verification is disabled for these requests, because exposed services often use self-signed certificates.
+- `trufflehog_s3` runs the TruffleHog CLI with the AWS credentials available in the environment, if any. TruffleHog verifies the credentials it finds by calling the provider's API. This module leaves that verification on.
 
-## Структура
+What ends up in the output files:
 
-```text
-.
-├── scanner.py                    # Основний модульний entrypoint
-├── modules/
-│   ├── base.py                   # ScanTarget, ModuleResult, ScannerModule
-│   ├── registry.py               # Реєстр доступних модулів
-│   ├── elasticsearch.py          # Elasticsearch module adapter
-│   ├── laravel_debug.py          # Laravel debug exposure module
-│   ├── s3_bucket_impact.py       # AWS S3 bucket impact module
-│   └── trufflehog_s3.py          # TruffleHog adapter for supplied S3 buckets
-├── es_advanced_scanner.py        # Legacy Elasticsearch scanner
-├── es_results_analyzer.py        # Analyzer для JSON результатів
-├── es_deep_inspector.py          # Детальний аналіз одного Elasticsearch host
-├── scan.sh                       # Legacy launcher
-└── automated_pipeline.sh         # Legacy Elasticsearch workflow
-```
+| Module | Stored | Not stored |
+|---|---|---|
+| `elasticsearch` | Rule names and matched keywords (for example `pii: email, first_name`); cluster name, version, index count | Document contents |
+| `laravel_debug` | Which `.env` secrets leaked, as rule names (for example `app_key`, `db_password`); security contacts from `security.txt` or the home page | Variable values |
+| `s3_bucket_impact` | Matching object keys (up to ten per rule); keys and status codes of up to 25 `HEAD` checks | Object contents (never downloaded) |
+| `trufflehog_s3` | Detector, object key, verification status, redacted preview, 16-character SHA-256 fingerprint | The raw secret |
 
-## Встановлення
+The output still describes weaknesses in someone else's systems, so share it only with the owner. The `.gitignore` covers the default output names. A safer habit is to run scans from a working directory outside the repository (see [Usage](#usage)).
 
-Рекомендовано через virtualenv:
+The legacy `es_deep_inspector.py` is different: it saves sample e-mail addresses and phone numbers from documents to `deep_analysis_<host>_<port>.json`; the `.txt` next to it shows only counts. Delete those files when you are done.
+
+## Modules
+
+| Module | What it checks | Requests |
+|---|---|---|
+| `elasticsearch` | Unauthenticated Elasticsearch: cluster identity, index list, and a document sample matched against 14 keyword rules (credentials, passwords, PII, financial, medical, ransomware notes and others) | `GET /`, `/_cat/indices`, `/_search?size=N` (N ≤ 100), `/_cluster/health`, `/_cluster/state`. If the target has no port: ports 9200, 9300, 9201, 9202, 5601, 8080, 443 and 80, over HTTP and then HTTPS |
+| `laravel_debug` | Laravel debug pages (Whoops, Ignition, stack traces) and leaked `.env` variable names. After a detection it also looks for a security contact | `GET /` and a non-existent path that triggers the error page. After a detection, `/.well-known/security.txt` and `/security.txt` too |
+| `s3_bucket_impact` | Anonymous S3 access: bucket existence and region, public listing, publicly readable objects, sensitive object names (secrets, private keys, database dumps, logs, PII-like names, source and config files) | `HEAD` on the bucket, one `ListObjectsV2` request (`max-keys` = `--sample-size`, up to 1000), `HEAD` on up to 25 listed objects |
+| `trufflehog_s3` | Secrets inside objects of the supplied S3 buckets | `trufflehog s3 --bucket=<name> --json --no-update` |
+
+## Requirements
+
+- Python 3.10 or newer. CI runs 3.10 and 3.14.
+- `requests`, and `Pillow` for the evidence images.
+- Optional: the [TruffleHog](https://github.com/trufflesecurity/trufflehog) CLI, for `trufflehog_s3`.
+- Optional: Firefox or Chromium. It is only used if Pillow cannot draw an evidence image.
+
+## Installation
 
 ```bash
-cd /home/kike/Documents/Elastic-search-filter
+git clone https://github.com/Ximer8/Elastic-search-filter.git
+cd Elastic-search-filter
 python3 -m venv .venv
 source .venv/bin/activate
-pip install requests
+python -m pip install -r requirements.txt
 ```
 
-Якщо працюєш без virtualenv:
+`trufflehog_s3` looks for the binary in this order:
 
-```bash
-pip install requests --break-system-packages
-```
+1. `--trufflehog-path` or the `TRUFFLEHOG_PATH` environment variable;
+2. `PATH`;
+3. the usual Go install locations;
+4. a prompt for the path, if the terminal is interactive.
 
-Для модуля `trufflehog_s3` окремо встанови офіційний TruffleHog CLI і переконайся,
-що команда `trufflehog --version` доступна у `PATH`. Модуль використовує
-налаштовані AWS credentials поточного середовища і запускає TruffleHog лише для
-bucket-цілей, явно переданих у input-файлі.
+If it still finds nothing, it prints a warning and skips its checks.
 
-Для повного локального дебагу через virtualenv:
-
-```bash
-python3 -m venv venv
-venv/bin/python -m pip install -r requirements-dev.txt
-venv/bin/python -m pytest -q
-```
-
-## Основна логіка запуску
-
-Є два нормальні сценарії.
-
-Подивитися, які модулі доступні:
+## Usage
 
 ```bash
 python3 scanner.py --list-modules
-```
-
-Запустити один модуль:
-
-```bash
-python3 scanner.py -i targets.txt --modules elasticsearch
+python3 scanner.py -i targets.txt                       # elasticsearch only (default)
 python3 scanner.py -i targets.txt --modules laravel_debug
-python3 scanner.py -i buckets.txt --modules s3_bucket_impact
-python3 scanner.py -i buckets.txt --modules trufflehog_s3
-```
-
-Запустити всі модулі одразу:
-
-```bash
+python3 scanner.py -i targets.txt --modules elasticsearch,laravel_debug
 python3 scanner.py -i targets.txt --modules all
 ```
 
-Тобто не потрібно вручну писати декілька модулів через кому, якщо твоя задумка
-саме “перевірити всім”. Для цього є `all`. Список через кому потрібен тільки
-коли ти хочеш власну комбінацію, наприклад:
+Outputs go to the current directory, so it is cleaner to run from a separate working directory:
 
 ```bash
-python3 scanner.py -i targets.txt --modules elasticsearch,laravel_debug
+mkdir -p ~/scans/lab-01 && cd ~/scans/lab-01
+python3 /path/to/Elastic-search-filter/scanner.py -i targets.txt --modules all
 ```
 
-## Якщо в тебе файл з URL по одному в рядок
-
-Наприклад:
+The input is either a CSV export (set `--delimiter` if it is not a comma) or a plain list with one target per line:
 
 ```text
-http://1.2.3.4:9200
-https://example.com
-https://my-bucket.s3.amazonaws.com
+http://192.0.2.10:9200
+198.51.100.7:9200
+https://app.example.com
+your-bucket-name
+s3://your-bucket-name
+https://your-bucket-name.s3.eu-central-1.amazonaws.com
 ```
 
-Запуск усіх модулів:
+Duplicate targets are removed. Each module decides which targets it can handle; for example, the S3 modules ignore IP addresses.
 
-```bash
-python3 scanner.py \
-  -i /path/to/links.txt \
-  --modules all \
-  -w 30 \
-  -t 10 \
-  --sample-size 500 \
-  --out-results scan_results.txt \
-  --out-critical critical_findings.txt \
-  --out-json scan_results.json \
-  --out-module-dir module_summaries \
-  --out-report-dir critical_reports
-```
+| Option | Default | Meaning |
+|---|---|---|
+| `-i`, `--input` | | Target file |
+| `--modules` | `elasticsearch` | Comma-separated module names, or `all` |
+| `--list-modules` | | Print the available modules and exit |
+| `--delimiter` | `,` | CSV delimiter |
+| `-w`, `--workers` | `30` | Worker threads |
+| `-t`, `--timeout` | `10` | Request timeout, seconds |
+| `--sample-size` | `500` | Sample size: documents per `_search` (capped at 100) and S3 keys per listing (capped at 1000) |
+| `--skip-ip-targets` | off | Drop targets whose host is an IP address |
+| `--force-scan` | off | Ignore cached results and scan again |
+| `--trufflehog-path` | | Path to the TruffleHog binary |
+| `--out-results`, `--out-critical`, `--out-json`, `--out-module-dir`, `--out-report-dir` | see below | Output locations |
 
-Для production confirmed critical S3 findings сканер створює готові пакети
-репортів у `critical_reports/`. Кожен пакет містить `report.md`,
-`evidence.json`, `proof_snapshot.html`, `proof_snapshot.svg` і
-`proof_screenshot.png`.
+## Output
 
-Для Elasticsearch confirmed critical findings сканер створює такий самий пакет:
-report, structured evidence, HTML/SVG proof snapshot і PNG screenshot. ES report
-створюється тільки якщо endpoint підтверджено як Elasticsearch, finding має
-`accessible=True`, `severity_score >= 30`, critical detection rules і cluster/version
-або index metadata.
+| Path | Content |
+|---|---|
+| `scan_results.txt` | One line per finding, highest score first |
+| `critical_findings.txt` | Findings with a score of 30 or more |
+| `scan_results.json` | All findings with full detail |
+| `scan_results.json.manifest.json` | Input hash and settings, used for the cache |
+| `module_summaries/<module>_summary.txt` | Short per-module list for review |
+| `critical_reports/<severity>/<target>/` | Report packages for confirmed findings |
 
-Для Laravel debug findings репортер створює такий самий evidence-backed пакет,
-коли є Laravel markers плюс debug або secret evidence. Generic HTTP 500 без
-Laravel/debug доказів не репортиться.
+| Score | Severity | Report package |
+|---|---|---|
+| 50 or more | critical | yes, with PNG images |
+| 30–49 | high | yes |
+| 10–29 | medium | yes |
+| under 10 | low | no |
 
-Для `trufflehog_s3` критичний evidence-backed пакет створюється тільки коли
-TruffleHog повернув щонайменше один результат із `Verified=true`. Raw secret
-ніколи не записується в артефакти: зберігаються detector, bucket/key, redacted
-preview і короткий SHA-256 fingerprint. Неперевірені збіги залишаються у
-`scan_results.json` і module summary для ручного тріажу.
+A report package is written only for confirmed findings:
 
-Пакети розкладаються по severity:
+- **Elasticsearch:** the endpoint answered without authentication, matched at least one data rule, and exposed a cluster name, version or index list.
+- **Laravel:** an HTTP response contains Laravel markers together with debug output or leaked variable names.
+- **S3:** anonymous access is proven by HTTP status codes. For medium, a public bucket `HEAD` is enough. High and critical need a public listing with object keys or a publicly readable object. A bucket name that merely looks sensitive is not reported.
+- **TruffleHog:** at least one secret that TruffleHog marked as verified.
 
-```text
-critical_reports/
-├── critical/                    # score >= 50, з proof_screenshot*.png
-├── high/                        # score 30-49, без PNG screenshot
-└── medium/                      # score 10-29, без PNG screenshot
-```
+Each package contains:
 
-Репортер не створює critical report для bucket-only або blocked-only випадків.
-S3 finding має бути production + critical і підтверджений anonymous HTTP-доказом:
-публічний listing з object keys, public object `HEAD 200`, або sensitive object
-names з підтвердженого публічного listing. PNG screenshot генерується з локального
-proof snapshot через headless Firefox/Chromium, якщо browser доступний у системі.
-Якщо browser не стартує, PNG створюється через Pillow fallback.
+- `report.md`: summary, confirmation basis, impact, `curl` commands that reproduce the finding without credentials, evidence, remediation, and how to check the fix;
+- `evidence.json`: the structured evidence, with sample data redacted;
+- `proof_snapshot.html` and `proof_snapshot.svg`;
+- for critical findings only: `proof_screenshot.png`, `proof_screenshot_impact.png` and `proof_screenshot_validation.png`.
 
-Під час генерації evidence reports CLI показує прогрес, щоб було видно, що
-скрипт не завис:
+**Cache.** A run can reuse the previous results. This happens when `scan_results.json` and its manifest match:
 
-```text
-[*] Generating evidence reports: 3 finding(s)
-[*] Report 1/3 [critical] s3_bucket_impact: https://example-bucket.s3.amazonaws.com
-    screenshots: critical_reports/critical/example-bucket/proof_screenshot.png (+ impact/validation)
-    written: critical_reports/critical/example-bucket
-```
+- the SHA-256 of the input file;
+- the module list;
+- the delimiter;
+- the sample size.
 
-Для critical findings створюється не один формальний screenshot, а набір:
+In that case the scanner skips the network scan and only regenerates the text files and report packages. Use `--force-scan` to scan again.
 
-```text
-proof_screenshot.png              # overview: target, severity, confirmation
-proof_screenshot_impact.png       # impact: що саме доступне і чому це важливо
-proof_screenshot_validation.png   # curl proof: як перевірити без auth
-```
+## Triage
 
-У кожному report є секція `Anonymous Validation` з curl-командами. Вона пояснює,
-що перевірка проходить без cookie/header/token, і показує proof, що відповідь
-містить валідні непорожні дані, наприклад `ListObjectsV2 HTTP 200`, object
-`HEAD 200` і `Content-Length`.
-
-Щоб зменшити false positives у S3, публічні JS/CSS/images/fonts/video assets
-без sensitive назв більше не роздувають finding до critical самі по собі.
-Critical лишається для сильніших доказів: secrets, private keys, backups, logs,
-PII-like names, backend/source/config файли або інший високий impact.
-
-S3 bucket name-only сигнали на кшталт `prod`, `customer`, `backup` у назві bucket
-більше не записуються як findings без anonymous access proof. Якщо немає public
-listing, public object read, sensitive object names або іншого HTTP-доказу, це
-не репортиться.
-
-Після запуску дивись:
-
-```text
-scan_results.txt                  # короткий список усіх findings
-critical_findings.txt             # findings з score >= 30
-scan_results.json                 # повні дані для фільтрації
-module_summaries/                 # окремий короткий звіт по кожному модулю
-critical_reports/                 # evidence-backed пакети critical/high/medium
-```
-
-Повторний запуск з тим самим input-файлом, тим самим набором модулів,
-delimiter і sample size не перескановує targets заново. Сканер читає
-`scan_results.json` разом із `scan_results.json.manifest.json` і регенерує тільки
-summaries/reports:
-
-```text
-[*] Cached results match this input and module set.
-[*] Skipping network scan and regenerating summaries/reports from JSON.
-```
-
-Щоб примусово пересканувати targets заново:
-
-```bash
-python3 scanner.py -i targets.txt --modules s3_bucket_impact --force-scan
-```
-
-## Як відсіяти false positive і вже hacked/ransomware результати
-
-Після сканування Elasticsearch:
+`es_results_analyzer.py` filters and exports `scan_results.json`:
 
 ```bash
 python3 es_results_analyzer.py -i scan_results.json --stats
+python3 es_results_analyzer.py -i scan_results.json --module laravel_debug -o laravel.json
+python3 es_results_analyzer.py -i scan_results.json --min-score 30 -o high_signal.json
+python3 es_results_analyzer.py -i scan_results.json --detection ransomware_note -o ransomware_notes.json
+python3 es_results_analyzer.py -i scan_results.json --markdown-report security_report.md
+python3 es_results_analyzer.py -i scan_results.json --export-csv results.csv
+python3 es_results_analyzer.py -i scan_results.json --min-score 50 --export-urls urls.txt
 ```
 
-Витягнути тільки конкретний модуль:
+`ransomware_note` marks clusters that already contain a ransom note, which usually means the data was already wiped. Handling those separately keeps them from crowding out the remaining findings.
+
+## Tests
 
 ```bash
-python3 es_results_analyzer.py \
-  -i scan_results.json \
-  --module elasticsearch \
-  -o elasticsearch_only.json
+python -m pip install -r requirements-dev.txt
+python -m pytest
 ```
 
-Витягнути тільки результати з ransomware note:
+What the tests cover:
 
-```bash
-python3 es_results_analyzer.py \
-  -i scan_results.json \
-  --detection ransomware_note \
-  -o ransomware_notes.json
-```
+- target parsing and de-duplication;
+- IP filtering and the module list;
+- the result cache;
+- the S3 module and the TruffleHog adapter;
+- report packages for all four modules.
 
-Витягнути результати без низького noise, наприклад score від 30:
+HTTP requests, the TruffleHog subprocess and the screenshot browser are mocked, so the suite runs offline. GitHub Actions runs it on Python 3.10 and 3.14.
 
-```bash
-python3 es_results_analyzer.py \
-  -i scan_results.json \
-  --min-score 30 \
-  -o high_signal.json
-```
-
-Зробити Markdown-звіт для ручного перегляду:
-
-```bash
-python3 es_results_analyzer.py \
-  -i scan_results.json \
-  --markdown-report security_report.md
-```
-
-Практичний порядок такий:
-
-1. Запускаєш `scanner.py`.
-2. Дивишся `module_summaries/`.
-3. Відкладаєш `ransomware_note`, якщо тобі треба прибрати вже захоплені/зіпсовані цілі.
-4. Працюєш з `critical_findings.txt` і JSON-фільтрами.
-
-## S3 Bucket Impact Module
-
-Модуль `s3_bucket_impact` приймає:
+## Project layout
 
 ```text
-my-company-prod-backups
-s3://my-company-prod-backups
-https://my-company-prod-backups.s3.amazonaws.com
-https://s3.amazonaws.com/my-company-prod-backups
-https://my-company-prod-backups.s3.us-east-1.amazonaws.com
+scanner.py                 entry point: target loading, module runner, outputs, cache
+modules/
+  base.py                  ScanTarget, ModuleResult, ScannerModule
+  registry.py              available modules
+  elasticsearch.py         adapter around es_advanced_scanner.py
+  laravel_debug.py
+  s3_bucket_impact.py
+  trufflehog_s3.py
+  reporter.py              report packages and evidence images
+tests/                     unit tests
+es_advanced_scanner.py     original Elasticsearch scanner, used by the elasticsearch module
+es_results_analyzer.py     filtering and export for scan_results.json
+es_deep_inspector.py       legacy: detailed inspection of one Elasticsearch host
+scan.sh                    legacy wrapper for es_advanced_scanner.py
+automated_pipeline.sh      legacy wrapper for es_advanced_scanner.py
+INSTALL.txt                documentation of the original v2.0 Elasticsearch scanner
+USAGE.txt                  documentation of the original v2.0 Elasticsearch scanner
+CHANGELOG.md               documentation of the original v2.0 Elasticsearch scanner
 ```
 
-Файл з бакетами:
+The legacy tools still work on their own, for example `python3 es_advanced_scanner.py -i targets.csv` or `python3 es_deep_inspector.py http 127.0.0.1 9200`.
 
-```bash
-nano buckets.txt
-```
+## Adding a module
 
-Приклад:
+1. In `modules/`, subclass `ScannerModule`:
+   - set `name` (it must match `^[a-z][a-z0-9_]*$`) and `description`;
+   - implement `scan()` so that it yields `ModuleResult` objects;
+   - override `supports_target()` if the module handles only some targets.
+2. Register an instance in `AVAILABLE_MODULES` in `modules/registry.py`.
+3. For report packages, add a confirmation rule for the module in `modules/reporter.py`. Without one, its findings appear only in the text and JSON outputs.
 
-```text
-my-company-prod-backups
-my-company-public-assets
-https://my-company-logs.s3.amazonaws.com
-```
+## Limitations
 
-Запуск тільки S3-модуля:
+- The request logic of the `elasticsearch` and `laravel_debug` modules has no unit tests yet.
+- The only rate limiting is the number of worker threads (`-w`).
+- `es_deep_inspector.py` stores sample personal data (see [Authorized use only](#authorized-use-only)).
 
-```bash
-python3 scanner.py \
-  -i buckets.txt \
-  --modules s3_bucket_impact \
-  -w 10 \
-  -t 10 \
-  --sample-size 200 \
-  --out-results s3_results.txt \
-  --out-critical s3_critical.txt \
-  --out-json s3_results.json \
-  --out-module-dir s3_summaries
-```
+## License
 
-Де дивитися impact report:
-
-```text
-s3_summaries/s3_bucket_impact_summary.txt
-```
-
-Модуль перевіряє:
-
-- чи bucket існує;
-- який `x-amz-bucket-region` повертає AWS;
-- чи доступний anonymous `ListBucket`;
-- скільки object keys видно у sample;
-- чи є public-read для знайдених об'єктів через `HEAD`;
-- чи є ризикові імена файлів: `.env`, secrets, backups, dumps, private keys,
-  logs, PII-like names, source/config paths;
-- production/test/unknown context по назві bucket і object keys;
-- severity score і notification priority;
-- security report з impact, evidence і remediation.
-
-## Severity
-
-Загальна шкала:
-
-```text
->= 50  critical
-30-49  high
-10-29  medium
-< 10   low
-```
-
-Для `critical_findings.txt` у модульному сканері використовується `score >= 30`,
-щоб не пропустити важливі findings на ранньому етапі triage.
-
-## Приклади команд
-
-Elasticsearch окремо:
-
-```bash
-python3 scanner.py -i links.txt --modules elasticsearch
-```
-
-Laravel debug окремо:
-
-```bash
-python3 scanner.py -i links.txt --modules laravel_debug
-```
-
-S3 impact окремо:
-
-```bash
-python3 scanner.py -i buckets.txt --modules s3_bucket_impact
-```
-
-Усі модулі:
-
-```bash
-python3 scanner.py -i links.txt --modules all
-```
-
-Експорт CSV для таблиці:
-
-```bash
-python3 es_results_analyzer.py \
-  -i scan_results.json \
-  --export-csv results.csv
-```
-
-Експорт URL після фільтрації:
-
-```bash
-python3 es_results_analyzer.py \
-  -i scan_results.json \
-  --min-score 30 \
-  --export-urls high_signal_urls.txt
-```
-
-## Legacy Elasticsearch tools
-
-Старий запуск Elasticsearch залишився:
-
-```bash
-python3 es_advanced_scanner.py -i targets.csv
-```
-
-Deep inspection одного host:
-
-```bash
-python3 es_deep_inspector.py http 127.0.0.1 9200
-```
-
-Нові перевірки бажано додавати як модулі в `modules/` і реєструвати в
-`modules/registry.py`.
+[MIT](LICENSE)
