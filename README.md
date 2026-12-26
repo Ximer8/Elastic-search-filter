@@ -176,6 +176,8 @@ What the tests cover:
 - IP filtering and the module list;
 - the result cache;
 - the S3 module and the TruffleHog adapter;
+- the Elasticsearch module: the request sequence, the `_search` size cap of 100, ignoring services without the Elasticsearch tagline, and keeping document values out of results;
+- the Laravel debug module: detection requires both a Laravel marker and a debug or secret signal, only secret names are stored, placeholder values are ignored, and `security.txt` is requested only after a detection;
 - report packages for all four modules;
 - masking of e-mail addresses and phone numbers in the `es_deep_inspector.py` output files.
 
@@ -217,7 +219,6 @@ The legacy tools still work on their own, for example `python3 es_advanced_scann
 
 ## Limitations
 
-- The request logic of the `elasticsearch` and `laravel_debug` modules has no unit tests yet.
 - The only rate limiting is the number of worker threads (`-w`).
 
 ## License
