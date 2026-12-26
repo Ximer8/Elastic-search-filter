@@ -61,7 +61,7 @@ class ScannerTargetLoadingTests(unittest.TestCase):
 
     def test_ip_target_detection_for_optional_filter(self):
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tmp:
-            tmp.write("url\nhttp://89.169.157.235\nhttps://cdn.timepad.ru\n")
+            tmp.write("url\nhttp://203.0.113.10\nhttps://cdn.example.org\n")
             tmp_path = tmp.name
 
         try:
@@ -70,8 +70,8 @@ class ScannerTargetLoadingTests(unittest.TestCase):
             os.unlink(tmp_path)
 
         by_raw = {target.raw: target for target in targets}
-        self.assertTrue(is_ip_target(by_raw["89.169.157.235"]))
-        self.assertFalse(is_ip_target(by_raw["cdn.timepad.ru"]))
+        self.assertTrue(is_ip_target(by_raw["203.0.113.10"]))
+        self.assertFalse(is_ip_target(by_raw["cdn.example.org"]))
 
     def test_available_modules_output_is_readable(self):
         output = format_available_modules()
