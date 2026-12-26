@@ -137,7 +137,7 @@ class TruffleHogS3ModuleTests(unittest.TestCase):
             ScanTarget(raw="https://company-prod.s3.amazonaws.com", host="company-prod.s3.amazonaws.com", scheme="https")
         ))
         self.assertTrue(module.supports_target(
-            ScanTarget(raw="http://89.169.157.235", host="89.169.157.235", scheme="http")
+            ScanTarget(raw="http://203.0.113.10", host="203.0.113.10", scheme="http")
         ))
 
 
