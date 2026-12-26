@@ -1,8 +1,8 @@
-# Modular Security Scanner
+# exposure-scanner
 
 A Python command-line scanner for authorized exposure assessments. It reads a list of hosts, URLs or S3 bucket names, runs selected checks against each target, scores the findings and writes evidence-backed report packages for the system owner.
 
-The project started as an Elasticsearch-only scanner, which is where the repository name comes from. It now has a module interface, and Elasticsearch is one of four modules.
+The project started as an Elasticsearch-only scanner called `Elastic-search-filter`; links to the old name redirect here. It now has a module interface, and Elasticsearch is one of four modules.
 
 ## Authorized use only
 
@@ -46,8 +46,8 @@ The legacy `es_deep_inspector.py` is different: it saves sample e-mail addresses
 ## Installation
 
 ```bash
-git clone https://github.com/Ximer8/Elastic-search-filter.git
-cd Elastic-search-filter
+git clone https://github.com/Ximer8/exposure-scanner.git
+cd exposure-scanner
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -76,7 +76,7 @@ Outputs go to the current directory, so it is cleaner to run from a separate wor
 
 ```bash
 mkdir -p ~/scans/lab-01 && cd ~/scans/lab-01
-python3 /path/to/Elastic-search-filter/scanner.py -i targets.txt --modules all
+python3 /path/to/exposure-scanner/scanner.py -i targets.txt --modules all
 ```
 
 The input is either a CSV export (set `--delimiter` if it is not a comma) or a plain list with one target per line:
