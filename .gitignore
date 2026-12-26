@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Scan inputs and outputs can contain third-party hosts and findings.
+# Keep them out of the repository.
+*.csv
+targets*.txt
+links*.txt
+buckets*.txt
+
+# scanner.py default outputs
+scan_results.txt
+scan_results.json
+scan_results.json.manifest.json
+critical_findings.txt
+module_summaries/
+critical_reports/
+
+# Legacy scripts: es_advanced_scanner.py defaults, timestamped files from
+# scan.sh and the scan_<timestamp>/ directories from automated_pipeline.sh
+es_*.txt
+es_*.json
+*_[0-9]*_[0-9]*.txt
+*_[0-9]*_[0-9]*.json
+scan_[0-9]*/
+deep_analysis_*
