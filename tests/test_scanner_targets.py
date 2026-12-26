@@ -59,6 +59,21 @@ class ScannerTargetLoadingTests(unittest.TestCase):
             "s3://another-demo-bucket",
         ])
 
+    def test_plain_list_keeps_the_target_on_the_first_line(self):
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tmp:
+            tmp.write("198.51.100.7:9200\n203.0.113.5:9201\n")
+            tmp_path = tmp.name
+
+        try:
+            targets = load_targets(tmp_path)
+        finally:
+            os.unlink(tmp_path)
+
+        self.assertEqual([(target.host, target.port) for target in targets], [
+            ("198.51.100.7", 9200),
+            ("203.0.113.5", 9201),
+        ])
+
     def test_ip_target_detection_for_optional_filter(self):
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tmp:
             tmp.write("url\nhttp://203.0.113.10\nhttps://cdn.example.org\n")
