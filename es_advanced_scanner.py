@@ -222,23 +222,10 @@ def extract_targets_from_csv(path: str, delimiter: str = ",") -> List[Tuple[str,
     seen = set()
     
     with open(path, "r", encoding="utf-8", errors="ignore", newline="") as f:
-        reader = csv.DictReader(f, delimiter=delimiter)
-        
-        # Если нет заголовков, читаем как обычный CSV
-        if reader.fieldnames is None:
-            f.seek(0)
-            reader = csv.reader(f, delimiter=delimiter)
-            rows = list(reader)
-        else:
-            rows = list(reader)
-        
-        for row in rows:
-            if isinstance(row, dict):
-                # DictReader
-                text = " ".join(str(v) for v in row.values())
-            else:
-                # обычный reader
-                text = " ".join(row)
+        # Every row is searched, the first one too: a plain target list has no
+        # header line, and CSV header names never match the URL or IP patterns.
+        for row in csv.reader(f, delimiter=delimiter):
+            text = " ".join(row)
 
             text_without_urls = URL_RE.sub(" ", text)
             
